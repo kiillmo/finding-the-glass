@@ -1,0 +1,20 @@
+project:
+  type: manuscript
+  output-dir: docs
+
+manuscript:
+  article: index.qmd
+  code-links:
+    - repo
+
+format:
+  html:
+    toc: true
+    number-sections: true
+    css: "./style.css"
+  typst:
+    number-sections: true
+    margin:
+      x: 1in
+      y: 1in
+    keep-typ: false

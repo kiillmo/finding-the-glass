@@ -1,0 +1,207 @@
+---
+title: "Finding the glass in a LiDAR scan"
+author:
+  - name: Mohamed Elhag
+    affiliation: DSAN 6000, Georgetown University
+date: 2026-12-13
+abstract: |
+  Spatia, a startup I run, turns apartment scans into 3D tours you can walk through. The tours are trained from photos, and they go wrong at glass. A mirror makes the training build a second, fake room behind the wall, and a window fills up with blurry shapes from whatever was outside. The scanner already knows where every surface is, because it carries a LiDAR sensor, and the photos know what each surface is. In this project I joined the two at full scale to find the glass.
+
+  I used four scans from an XGRIDS Lixel K2 scanner: my own furnished apartment and three empty units (A3, A8 and B7). Together they hold 354.9 million LiDAR points (351.0 million inside the scanned rooms) and 49,404 photos. A Spark job projects every point into the photos that can see it, checks it against each photo's depth map, and takes a vote over the photo labels from an off-the-shelf segmentation model (EoMT, trained on ADE20K). The join examines 32.3 billion point and photo pairs and keeps 14.9 billion. On my laptop it labels 99.74%, 98.47%, 94.76% and 80.51% of the points in the four scans. The points are very unevenly spread, so I split the crowded 1 m cells into salted groups of at most 200,000 points. On top of the labeled points I built an object table of 2,471 connected components, a gradient-boosted glass classifier in Spark MLlib with MLflow tracking, a text search over the objects with MiniLM embeddings and LanceDB, an Airflow DAG that runs the whole chain for new scans, Athena tables over the outputs in S3, and a DuckDB dashboard.
+
+  On Amazon EMR the join ran 2.93 times faster on 8 workers than on 2 (300.8 s against 882.6 s for all four scans), and every one of the 24 cluster runs kept exactly the same pairs as the laptop. Eight workers beat my 10-core laptop on every scan and removed all of the laptop's disk spill. I estimate the AWS cost at about $5.37 from list prices, because my AWS user cannot read the actual bill.
+
+  The glass results are mixed. I outlined 19 real glass surfaces by hand and tested each scan with a model trained on the other three. The all-features model beats a plain photo vote on A3 (F1 0.235 against 0.148) and on A8 (0.325 against 0.297). On my apartment the photo vote stays best (0.418 against 0.371). A model on geometry and LiDAR alone scores 0.221, 0.176 and 0.333 on the same three scans. B7 has only one outlined window, so its score means little, and its labels have gaps at mid-wall height that I have not explained yet. The pipeline gives identical results on every rerun, but the glass model needs better ground truth and better labels before Spatia can rely on it.
+bibliography: references.bib
+csl: chicago-17-no-url.csl
+title-block-banner: "#041e42"
+title-block-banner-color: "white"
+---
+
+## Introduction
+
+Spatia, a startup I run, turns apartment scans into 3D tours you can walk through, with measurements taken from the LiDAR. The tour is a Gaussian splat trained from the scanner's photos. Splat training assumes that what the photos show is really there. A mirror breaks that: from every angle the photos agree on a room behind the wall, so the training builds one. Through a window the photos show the street or the sky, and the training leaves floating junk in front of the glass.
+
+The scanner can help. The K2 records a LiDAR point cloud at the same time as the photos, so for every point I know where it is in metres. A segmentation model run on the photos knows what things are: wall, floor, window, mirror. Neither source is enough alone. LiDAR does not know that a flat patch is glass, and a photo label has no position. If I put every photo label onto the LiDAR points, I can ask where the windows and mirrors are in 3D, which is what the splat training needs to know.
+
+That join is a big-data problem. My four scans have 354.9 million points and 49,404 photos, and checking every point against every photo that might see it means tens of billions of pairs. This paper describes the pipeline I built for it in Spark, how it scales on a cluster, what I built on top of the labeled points, and how well the result finds glass.
+
+## Data
+
+All four scans come from one XGRIDS Lixel K2 handheld scanner [@xgridsk2]. The first is my own furnished apartment, scanned on September 10, 2026. The other three are empty units in one building (I call them A3, A8 and B7), scanned on October 15, 2026. The scanner writes one folder per scan: a LAS point cloud (`map.las`), the raw recording, and the trajectory. The three empty units sit in S3 as one such folder each. On disk the raw folders take 6.8 GB (apartment), 5.7 GB (A3), 11 GB (A8) and 9.1 GB (B7). The folder also holds a GNSS log, which I do not use.
+
+Spatia's own preprocessing turns each recording into calibrated photos with a pose, a depth map and a mask that hides the person carrying the scanner. Earlier in the fall the same pipeline ran a semantic segmentation model, EoMT [@kerssies2025eomt; @eomtcard], over crops of every photo. EoMT predicts the 150 ADE20K classes [@zhou2017ade20k], which I map to eight: wall, floor, ceiling, window, door, mirror, furniture and other. Points that no photo sees get the label unseen.
+
+| | Apartment | A3 | A8 | B7 |
+|---|---|---|---|---|
+| LiDAR points in `map.las` | 81,614,199 | 60,323,944 | 118,182,113 | 94,782,716 |
+| points inside the scan box | 80,721,397 | 59,453,316 | 116,810,008 | 94,042,622 |
+| photos in the training package | 9,229 | 8,834 | 16,828 | 14,513 |
+| photos the index uses | 7,623 | 5,504 | 12,451 | 12,102 |
+
+: The four scans. The totals are 354,902,972 points in the LAS files, 351,027,343 inside the scan boxes and 49,404 photos. The photo index (next section) keeps only the photos it picks for at least one cell. The scan box covers the area the scanner walked through, grown until extra margin adds under 0.5% more points, from 0.3 m below the floor to 0.35 m above the ceiling. {#tbl-data}
+
+For A8 the original top-1 label maps were lost, so I rebuilt them from saved class images and the crop map. I tested the rebuild on A3, where the originals still exist. There the rebuilt maps agreed with the originals on all 3,641,820 cells compared, and 95.3% of the cells could be recovered. The other 4.7% have no label in A8.
+
+The data is private, because it shows the inside of real homes. It is available to the course staff on request.
+
+## Pipeline
+
+@fig-airflow shows the pipeline as an Airflow DAG [@airflow]. Each step below is one task, and every step except search runs in Spark [@zaharia2016spark].
+
+### Ingest and photo index
+
+The first task converts `map.las` into Parquet with a point id, the coordinates in metres and the LiDAR intensity, and a second task stores the colour. Then I build a photo index. I cut the scan box into 1 m cells and sample up to 400 points per cell. For each photo I test which sampled points it sees. Then, cell by cell, I pick photos greedily until every sampled point has 30 views or the cell has 120 photos. A cell ends up with 76 to 85 photos on average, out of thousands.
+
+### The label join
+
+The join is the expensive part. For each cell, a Spark task loads the cell's photos. Then, for every point and photo, it projects the point into the photo, checks that it lands inside the image and in front of the camera, compares its distance with the photo's depth map, skips masked pixels, and reads the label at that pixel. The point keeps the label with the most votes, the number of photos that saw it and the share that agreed. The projection loop is a numba kernel inside `applyInPandas`.
+
+Grouping by cell runs into skew. The points are very unevenly spread, because the scanner collects many more points on surfaces close to it. In A8 the fullest 1 m cell holds 1,560,938 points. One task per cell would leave a few huge tasks running long after the rest had finished. So I salt the key: a cell with more than 200,000 points is split by a hash of the point id into as many groups as it needs, and every group gets the same photo list. In A8, 169 of 797 cells were split, and the job ran 1,180 groups. The other scans had 115 to 148 split cells. This is the usual fix for a hot key [@kleppmann_designing_2026].
+
+| | Apartment | A3 | A8 | B7 |
+|---|---|---|---|---|
+| points with a label | 99.74% | 98.47% | 94.76% | 80.51% |
+| median photos per point | 42 | 41 | 43 | 46 |
+| mean agreement between photos | 0.900 | 0.833 | 0.790 | 0.711 |
+| point and photo pairs examined | 6,540,554,505 | 5,224,157,251 | 10,821,924,422 | 9,733,321,425 |
+| pairs kept | 3,687,151,750 | 2,521,741,029 | 5,081,425,799 | 3,656,176,447 |
+| join and write, laptop | 147.2 s | 97.4 s | 208.4 s | 183.2 s |
+| spill, memory / disk | 5.44 / 1.38 GB | 0 / 0 | 9.36 / 4.14 GB | 9.66 / 3.34 GB |
+
+: The label join on my laptop (Spark 3.5.5, 10 cores). Over the four scans the join examines 32,319,957,603 pairs and keeps 14,946,495,025. A pair is kept when the point falls inside the photo, passes the depth test and is not masked. {#tbl-join}
+
+@fig-topviews shows the result from above, with the ceiling removed. Each 2 cm cell takes its most common label.
+
+![The four scans seen from above, coloured by the most common EoMT label in each 2 cm cell, ceiling removed. Black lines are the glass I outlined by hand. Apartment top left, A3 top right, A8 bottom left, B7 bottom right.](figures/topviews.png){#fig-topviews width=100%}
+
+### Objects
+
+The next task turns labeled points into objects. It puts the points into 5 cm voxels and finds the 26-connected components for each scan and label, again inside `applyInPandas`. For each object it stores the bounding box, the size in metres, and for flat classes a least-squares plane with its fit error. Components under 10 voxels are dropped. The four scans give 2,471 objects (apartment 323, A3 222, A8 830, B7 1,096) in 41.8 s. By class there are 591 other, 533 door, 361 wall, 300 furniture, 299 window, 166 ceiling, 117 mirror and 104 floor objects. The planes are tight. The median wall fit error is 1.0 cm in A3 and 1.4 cm in A8. Connected walls merge into a few big objects, and mirror objects include the fake room the LiDAR sees through the mirror.
+
+### Glass model
+
+To score anything I needed ground truth, so I outlined every real glass surface I could confirm as a rectangle in 3D: 7 in my apartment, 4 in A3, 7 in A8 and 1 in B7, 19 in all. I checked each outline against one photo with no person in it. A 5 cm voxel counts as glass if it lies inside a rectangle and within 6 cm of its plane. Where I was unsure of an outline I marked an ignore zone and left those voxels out.
+
+For each voxel I compute LiDAR intensity, colour, local shape from a 15 cm PCA (planarity, linearity, scattering and the normal), height, distance to the camera, how full the space is in front of and behind the surface, the photo vote shares, and the share of window labels among neighbouring voxels. The model is MLlib's gradient-boosted tree classifier [@meng2016mllib; @friedman2001gbm] with 60 trees of depth 5, a step of 0.1 and 0.8 subsampling, with the glass class weighted up. I train two versions, one on geometry and LiDAR only and one on all features. Each scan is tested by a model trained on the other three. The decision threshold comes from a second leave-one-out inside the training scans, so the test scan never picks its own threshold. The baseline is the photo vote alone: a voxel is glass when more than half its labels are window or mirror. Every fit is logged to MLflow [@mlflow].
+
+### Search
+
+To make the objects easy to find, I wrote one sentence per object from its class, size, orientation, height and scan, embedded the sentences with all-MiniLM-L6-v2 [@wang2020minilm; @reimers2019sbert; @minilmcard], and stored them in a LanceDB table [@lancedb]. Embedding all 2,471 objects on the CPU took 2.1 s. A query such as "full-length mirror" is embedded the same way and matched by cosine similarity.
+
+### Orchestration
+
+The Airflow DAG starts with a `discover` task that lists scan folders with a point cloud and labels. A mapped task group then runs ingest, colour, index, join, summary and glass features for each scan. Three tasks after it rebuild the objects, the glass model and the search index across all scans. A parameter `only_new` limits the per-scan group to scans that have no results yet, and turning it off gives a backfill. The DAG runs one task at a time, because every Spark step already uses all 10 cores.
+
+![The Airflow graph of the successful backfill run. The per-scan group is mapped over the three scans that were ready.](figures/airflow_graph.png){#fig-airflow width=100%}
+
+The backfill over the first three scans ran all 22 task instances successfully. It took 35.3 minutes from the end of `discover` to the end of the search index, and it reproduced my hand runs exactly: the same labeled points and kept pairs in all three scans, the same 1,375 objects and the same nine glass F1 scores. When I later added B7, a run with `only_new` found only B7, ran its 10 tasks and finished in 1,898.7 s.
+
+### Athena
+
+For a first look at the outputs in S3, I registered two external Athena tables: the labeled points from the 8-worker EMR runs, partitioned by scan, and the object table. Four queries cost one cent in total.
+
+| query | run time | data scanned |
+|---|---|---|
+| points and labeled share per scan | 2.15 s | 343.7 MB |
+| class shares per scan | 1.65 s | 73.8 MB |
+| labeled share by 0.5 m height band | 2.13 s | 1,050.6 MB |
+| window and mirror objects per scan | 0.64 s | 0.04 MB |
+
+: Athena queries over the pipeline outputs. Run time is Athena's total time. The last query is billed as 10 MB. {#tbl-athena}
+
+The first query returns exactly the laptop's labeled shares, which confirms that the cluster output matches the laptop output. The class shares show how much of each scan is wall and ceiling (wall 36.6% to 48.4%, ceiling 21.5% to 37.5%) and how little is glass (window 1.4% to 5.4%, mirror 0.33% to 0.89%). The height query turned out to be the most useful one, and I come back to it in the results.
+
+### Dashboard
+
+Last, I built a small dashboard with DuckDB [@raasveldt2019duckdb] over the object Parquet and the result files. It is one self-contained HTML page with objects by class and scan, the sizes of windows, mirrors and doors, the 19 outlined glass surfaces with the model results, and the search examples. The page lists the SQL behind each chart.
+
+## Scaling on EMR
+
+To see how the join scales, I ran it on Amazon EMR 7.14 (Spark 3.5.8) with m5.2xlarge workers, each with 8 vCPU and 32 GiB. Every node got the same Python packages as my laptop and a local copy of each scan's depth maps, masks, labels and index. The points came from Parquet in S3 and the labeled points went back there. I resized the cluster from 2 to 4 to 8 workers and ran every scan twice at each size. The times cover the join and the write and leave out cluster start-up, the same as on the laptop.
+
+| join and write, mean of 2 runs | 2 workers | 4 workers | 8 workers | speedup 2 to 8 | laptop |
+|---|---|---|---|---|---|
+| Apartment | 195.5 s | 111.3 s | 68.5 s | 2.85 | 147.2 s |
+| A3 | 144.6 s | 85.4 s | 55.7 s | 2.59 | 97.4 s |
+| A8 | 287.4 s | 152.8 s | 94.3 s | 3.05 | 208.4 s |
+| B7 | 255.1 s | 132.2 s | 82.3 s | 3.10 | 183.2 s |
+| all four | 882.6 s | 481.8 s | 300.8 s | 2.93 | 636.2 s |
+
+: Join time on EMR. Perfect scaling from 2 to 8 workers would give a speedup of 4. {#tbl-emr}
+
+![Join time against the number of EMR workers for each scan, on log scales. Dotted lines show perfect scaling from 2 workers, and dashed lines show my laptop.](figures/emr_scaling.png){#fig-emr width=85%}
+
+Every one of the 24 runs kept exactly the same number of pairs as the laptop, and the two runs at each setting differed by at most 5.0%. Doubling the workers cut the time by 1.7 to 1.9 times. The bigger scans scaled best. A3, the smallest, scaled worst, because fixed work such as planning and writing the output is a larger share of its time. Two workers were slower than my laptop, and four were faster on every scan.
+
+The Spark UI explains the gap with the laptop (@fig-sparkui). I loaded the event logs of the A8 join from both machines into a Spark history server. On the laptop the 400-task join stage took 2.9 minutes, and the two stages before it spilled 9.37 GB in memory and 4.15 GB to disk. On 8 workers the same stage took 1.1 minutes on 64 cores, and nothing spilled. The cluster used 3,767 s of task time in that stage against 1,739 s on the laptop, about 2.2 times as much, so each cluster core does less work per second than a laptop core, which is why 2 workers (16 vCPUs) lose to my 10 laptop cores.
+
+::: {#fig-sparkui layout-nrow=2}
+![Laptop, 10 cores](figures/a8_local_stages.png)
+
+![EMR, 8 workers](figures/a8_emr8_stages.png)
+
+Spark UI stage tables for the A8 join. Stage 5 is the grouped join. Both machines shuffle about 2 GiB into it, and the cluster finishes it in 1.1 minutes against 2.9.
+:::
+
+My first cluster used spot workers. AWS reclaimed both of them after one round on 2 workers, so I ran everything again on on-demand workers, and the tables above come from that second cluster. Its 2-worker times were within 1.0% to 5.8% of the spot cluster's. My estimate for the whole project is about $5.37 at list prices, since my AWS user cannot read the bill: $3.84 for the on-demand cluster, $0.41 for the spot cluster, $1.11 for downloading B7's photos from S3 and $0.01 for Athena. I worked with a stop at $12.
+
+## Results
+
+### Label coverage
+
+Three of the four scans are well covered. In those, 94.76% to 99.74% of points have a label, and the photos agree on the label 79% to 90% of the time. B7 is clearly worse, with 80.51% labeled and 0.711 agreement. The Athena height query shows where its labels are missing (@fig-height). B7's floor and ceiling bands are over 99% labeled, but in the two bands at mid-wall height only 70.5% and 66.8% of points have a label, against 92.1% and 91.2% in A8. Only 37.6% of B7's examined pairs pass the tests, and of the pairs inside a photo's frame only 45.2% pass the depth test. That points to a problem with poses or depth more than missing photos. B7's preprocessing failed at its final pose solve, and the photos I used come from before that step, so their poses may not be the final ones. I have not confirmed that this is the cause.
+
+![Share of points with a label in each 0.5 m height band, from Athena. B7 loses its labels at mid-wall height.](figures/coverage_by_height.png){#fig-height width=85%}
+
+### Glass
+
+| held-out scan (glass / all voxels) | photo vote | GBT, geometry and LiDAR | GBT, all features |
+|---|---|---|---|
+| Apartment (9,190 / 363,887) | **0.418** | 0.221 | 0.371 |
+| A3 (3,822 / 298,577) | 0.148 | 0.176 | **0.235** |
+| A8 (12,026 / 877,349) | 0.297 | **0.333** | 0.325 |
+| B7 (425 / 1,008,271) | 0.012 | 0.003 | 0.018 |
+
+: F1 on glass voxels for each held-out scan, at the threshold picked inside the training scans. {#tbl-glass}
+
+![The F1 scores from @tbl-glass as a chart.](figures/glass_f1.png){#fig-glass width=85%}
+
+No method is good yet. The best F1 on any scan is 0.418, and precision is low everywhere. The photo vote on my apartment finds 80.6% of the glass voxels at a precision of 0.282.
+
+I compare the photo vote with the all-features model, which uses both the photo labels and the geometry. That model helps where the photo labels fail. In A3, EoMT calls the glass balcony door a door, so the vote misses it, while the geometry still sees a flat surface with empty space behind it. There the all-features model reaches 0.235 against the vote's 0.148. In A8 it reaches 0.325 against 0.297. In my apartment the vote is still best, 0.418 against 0.371. The model on geometry and LiDAR alone is weaker on my apartment (0.221) and A3 (0.176) and slightly better on A8 (0.333). The most important feature in every fold is the share of window labels among neighbouring voxels, at 0.38 to 0.53 of the total importance, so the model leans on the photo labels more than on the shape.
+
+Adding B7 to the training set helped the other folds. With three scans, the all-features model scored 0.312 on my apartment and 0.175 on A8. With four it scores 0.371 and 0.325. The B7 fold itself does not mean much. Its ground truth is one window, so every other real window the methods find in B7 counts as a false positive. The photo vote has 114 true positives against 19,094 false positives there.
+
+### Search
+
+Search finds the right class every time. All five example queries return objects of the class they ask for. It ignores size, though. Once B7 was added, "full-length mirror" returned five small mirror fragments from B7, 0.2 to 0.4 m wide. The embedding treats the numbers in the object sentences as words, so it cannot tell a 0.3 m mirror from a 2 m one. Filtering to objects with at least 1,000 points before ranking leaves 485 objects. That fixes "large window", which then returns the whole 1.7 by 1.7 m window in my apartment (1,842,594 points), but the mirror and door queries stay wrong. A plain SQL filter on the object sizes answers these questions better than the embeddings do.
+
+## Limitations
+
+The labels come from EoMT alone, and EoMT calls a glass door a door. A8's labels were rebuilt from saved class images, and 4.7% of its label cells could not be recovered. B7 is weaker than the other scans for a reason I have not established, though its failed pose solve is my main suspect.
+
+The ground truth is thin. I outlined all of it myself and checked each surface on a single photo, with ignore zones where I was unsure, so a second annotator would make the scores more trustworthy. B7 has one outlined window, which leaves its F1 saying almost nothing about the model.
+
+Search ignores object size. The EMR times leave out cluster start-up, and the scaling runs used on-demand workers after the spot workers were reclaimed.
+
+## Future work
+
+The next step is better labels. SAM 3 [@carion2025sam3] segments from text prompts such as "mirror" and "window", and a vote that combines EoMT and SAM 3 labels on each point should catch glass that EoMT misses. A better glass model would add features that look at the virtual room behind a mirror and at the depth jump at a window frame, and it would train on more outlined scans. The goal is to feed the glass voxels back into Spatia's splat training, so that it stops building rooms behind mirrors.
+
+## How to rerun
+
+The code is in the `code/` folder of this repository. The data is private and not included. With the scans in place, one command runs the whole pipeline as a backfill, and a second runs only the scans that have no results yet:
+
+```bash
+source airflow/env.sh
+venv-airflow/bin/airflow dags test k2_pipeline
+venv-airflow/bin/airflow dags test k2_pipeline -c '{"only_new": true}'
+```
+
+The Spark environment is a conda-forge environment with Python 3.11, OpenJDK 17 and PySpark 3.5.5. The EMR runs use the scripts in `code/emr/`, the Athena tables and queries are in `code/athena/`, and `code/dashboard/build_dashboard.py` rebuilds the dashboard.
+
+## References
+
+::: {#refs}
+:::

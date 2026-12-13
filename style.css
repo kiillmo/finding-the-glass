@@ -1,0 +1,14 @@
+/* System serif fonts only, so the repository carries no font files. */
+body {
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+}
+
+p {
+  font-size: 1.1rem;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.sc {
+  font-variant: small-caps;
+}

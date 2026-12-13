@@ -1,0 +1,1295 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="author" content="Mohamed Elhag">
+<meta name="dcterms.date" content="2026-12-13">
+
+<title>Finding the glass in a LiDAR scan</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+/* CSS for citations */
+div.csl-bib-body { }
+div.csl-entry {
+  clear: both;
+  margin-bottom: 0em;
+}
+.hanging-indent div.csl-entry {
+  margin-left:2em;
+  text-indent:-2em;
+}
+div.csl-left-margin {
+  min-width:2em;
+  float:left;
+}
+div.csl-right-inline {
+  margin-left:2em;
+  padding-left:1em;
+}
+div.csl-indent {
+  margin-left: 2em;
+}</style>
+
+
+<script src="site_libs/clipboard/clipboard.min.js"></script>
+<script src="site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="site_libs/quarto-html/popper.min.js"></script>
+<script src="site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="site_libs/quarto-html/anchor.min.js"></script>
+<link href="site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="site_libs/bootstrap/bootstrap-f6155a646b4ae86cf2b34e11a6ecaebb.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script src="site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
+<link href="site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
+<link href="site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
+<style>
+
+      .quarto-title-block .quarto-title-banner h1,
+      .quarto-title-block .quarto-title-banner h2,
+      .quarto-title-block .quarto-title-banner h3,
+      .quarto-title-block .quarto-title-banner h4,
+      .quarto-title-block .quarto-title-banner h5,
+      .quarto-title-block .quarto-title-banner h6
+      {
+        color: white;
+      }
+
+      .quarto-title-block .quarto-title-banner {
+        color: white;
+background: #041e42;
+      }
+</style>
+
+
+<link rel="stylesheet" href="style.css">
+<meta name="citation_title" content="Finding the glass in a LiDAR scan">
+<meta name="citation_abstract" content="Spatia, a startup I run, turns apartment scans into 3D tours you can walk through. The tours are trained from photos, and they go wrong at glass. A mirror makes the training build a second, fake room behind the wall, and a window fills up with blurry shapes from whatever was outside. The scanner already knows where every surface is, because it carries a LiDAR sensor, and the photos know what each surface is. In this project I joined the two at full scale to find the glass.
+
+I used four scans from an XGRIDS Lixel K2 scanner: my own furnished apartment and three empty units (A3, A8 and B7). Together they hold 354.9 million LiDAR points (351.0 million inside the scanned rooms) and 49,404 photos. A Spark job projects every point into the photos that can see it, checks it against each photo's depth map, and takes a vote over the photo labels from an off-the-shelf segmentation model (EoMT, trained on ADE20K). The join examines 32.3 billion point and photo pairs and keeps 14.9 billion. On my laptop it labels 99.74%, 98.47%, 94.76% and 80.51% of the points in the four scans. The points are very unevenly spread, so I split the crowded 1 m cells into salted groups of at most 200,000 points. On top of the labeled points I built an object table of 2,471 connected components, a gradient-boosted glass classifier in Spark MLlib with MLflow tracking, a text search over the objects with MiniLM embeddings and LanceDB, an Airflow DAG that runs the whole chain for new scans, Athena tables over the outputs in S3, and a DuckDB dashboard.
+
+On Amazon EMR the join ran 2.93 times faster on 8 workers than on 2 (300.8 s against 882.6 s for all four scans), and every one of the 24 cluster runs kept exactly the same pairs as the laptop. Eight workers beat my 10-core laptop on every scan and removed all of the laptop's disk spill. I estimate the AWS cost at about $5.37 from list prices, because my AWS user cannot read the actual bill.
+
+The glass results are mixed. I outlined 19 real glass surfaces by hand and tested each scan with a model trained on the other three. The all-features model beats a plain photo vote on A3 (F1 0.235 against 0.148) and on A8 (0.325 against 0.297). On my apartment the photo vote stays best (0.418 against 0.371). A model on geometry and LiDAR alone scores 0.221, 0.176 and 0.333 on the same three scans. B7 has only one outlined window, so its score means little, and its labels have gaps at mid-wall height that I have not explained yet. The pipeline gives identical results on every rerun, but the glass model needs better ground truth and better labels before Spatia can rely on it.
+">
+<meta name="citation_author" content="Mohamed Elhag">
+<meta name="citation_publication_date" content="2026-12-13">
+<meta name="citation_cover_date" content="2026-12-13">
+<meta name="citation_year" content="2026">
+<meta name="citation_online_date" content="2026-12-13">
+<meta name="citation_language" content="en">
+<meta name="citation_reference" content="citation_title=Apache spark: A unified engine for big data processing; citation_author=Matei Zaharia; citation_author=Reynold S. Xin; citation_author=Patrick Wendell; citation_author=Tathagata Das; citation_author=Michael Armbrust; citation_author=Ankur Dave; citation_author=Xiangrui Meng; citation_author=Josh Rosen; citation_author=Shivaram Venkataraman; citation_author=Michael J. Franklin; citation_author=Ali Ghodsi; citation_author=Joseph Gonzalez; citation_author=Scott Shenker; citation_author=Ion Stoica; citation_publication_date=2016; citation_cover_date=2016; citation_year=2016; citation_issue=11; citation_doi=10.1145/2934664; citation_volume=59; citation_firstpage=56; citation_lastpage=65; citation_journal_title=Communications of the ACM;">
+<meta name="citation_reference" content="citation_title=MLlib: Machine learning in apache spark; citation_author=Xiangrui Meng; citation_author=Joseph Bradley; citation_author=Burak Yavuz; citation_author=Evan Sparks; citation_author=Shivaram Venkataraman; citation_author=Davies Liu; citation_author=Jeremy Freeman; citation_author=DB Tsai; citation_author=Manish Amde; citation_author=Sean Owen; citation_author=Doris Xin; citation_author=Reynold Xin; citation_author=Michael J. Franklin; citation_author=Reza Zadeh; citation_author=Matei Zaharia; citation_author=Ameet Talwalkar; citation_publication_date=2016; citation_cover_date=2016; citation_year=2016; citation_issue=34; citation_volume=17; citation_firstpage=1; citation_lastpage=7; citation_journal_title=Journal of Machine Learning Research;">
+<meta name="citation_reference" content="citation_title=Greedy function approximation: A gradient boosting machine; citation_author=Jerome H. Friedman; citation_publication_date=2001; citation_cover_date=2001; citation_year=2001; citation_issue=5; citation_doi=10.1214/aos/1013203451; citation_volume=29; citation_firstpage=1189; citation_lastpage=1232; citation_journal_title=The Annals of Statistics;">
+<meta name="citation_reference" content="citation_title=Your ViT is secretly an image segmentation model; citation_author=Tommie Kerssies; citation_author=Niccolò Cavagnero; citation_author=Alexander Hermans; citation_author=Narges Norouzi; citation_author=Giuseppe Averta; citation_author=Bastian Leibe; citation_author=Gijs Dubbelman; citation_author=Daan Geus; citation_publication_date=2025; citation_cover_date=2025; citation_year=2025; citation_fulltext_html_url=https://arxiv.org/abs/2503.19108; citation_conference_title=Proceedings of the IEEE/CVF conference on computer vision and pattern recognition (CVPR);">
+<meta name="citation_reference" content="citation_title=Scene parsing through ADE20K dataset; citation_author=Bolei Zhou; citation_author=Hang Zhao; citation_author=Xavier Puig; citation_author=Sanja Fidler; citation_author=Adela Barriuso; citation_author=Antonio Torralba; citation_publication_date=2017; citation_cover_date=2017; citation_year=2017; citation_doi=10.1109/CVPR.2017.544; citation_firstpage=633; citation_lastpage=641; citation_conference_title=Proceedings of the IEEE conference on computer vision and pattern recognition (CVPR);">
+<meta name="citation_reference" content="citation_title=SAM 3: Segment anything with concepts; citation_author=Nicolas Carion; citation_author=Laura Gustafson; citation_author=Yuan-Ting Hu; citation_author=Shoubhik Debnath; citation_author=Ronghang Hu; citation_author=Didac Suris; citation_author=Chaitanya Ryali; citation_author=Kalyan Vasudev Alwala; citation_author=Haitham Khedr; citation_author=Andrew Huang; citation_author=others; citation_publication_date=2025; citation_cover_date=2025; citation_year=2025; citation_journal_title=arXiv preprint arXiv:2511.16719;">
+<meta name="citation_reference" content="citation_title=Sentence-BERT: Sentence embeddings using siamese BERT-networks; citation_author=Nils Reimers; citation_author=Iryna Gurevych; citation_publication_date=2019; citation_cover_date=2019; citation_year=2019; citation_doi=10.18653/v1/D19-1410; citation_firstpage=3982; citation_lastpage=3992; citation_conference_title=Proceedings of the 2019 conference on empirical methods in natural language processing and the 9th international joint conference on natural language processing (EMNLP-IJCNLP);">
+<meta name="citation_reference" content="citation_title=MiniLM: Deep self-attention distillation for task-agnostic compression of pre-trained transformers; citation_author=Wenhui Wang; citation_author=Furu Wei; citation_author=Li Dong; citation_author=Hangbo Bao; citation_author=Nan Yang; citation_author=Ming Zhou; citation_publication_date=2020; citation_cover_date=2020; citation_year=2020; citation_fulltext_html_url=https://arxiv.org/abs/2002.10957; citation_volume=33; citation_firstpage=5776; citation_lastpage=5788; citation_conference_title=Advances in neural information processing systems;">
+<meta name="citation_reference" content="citation_title=DuckDB: An embeddable analytical database; citation_author=Mark Raasveldt; citation_author=Hannes Mühleisen; citation_publication_date=2019; citation_cover_date=2019; citation_year=2019; citation_doi=10.1145/3299869.3320212; citation_firstpage=1981; citation_lastpage=1984; citation_conference_title=Proceedings of the 2019 international conference on management of data (SIGMOD);">
+<meta name="citation_reference" content="citation_title=Apache airflow; citation_author=The Apache Software Foundation; citation_publication_date=2024; citation_cover_date=2024; citation_year=2024; citation_publisher=https://airflow.apache.org/;">
+<meta name="citation_reference" content="citation_title=LanceDB: Developer-friendly, serverless vector database; citation_author=LanceDB; citation_publication_date=2025; citation_cover_date=2025; citation_year=2025; citation_publisher=https://github.com/lancedb/lancedb;">
+<meta name="citation_reference" content="citation_title=MLflow: An open source platform for the machine learning lifecycle; citation_author=MLflow Project; citation_publication_date=2025; citation_cover_date=2025; citation_year=2025; citation_publisher=https://mlflow.org/;">
+<meta name="citation_reference" content="citation_title=Lixel K2 handheld 3D scanner; citation_author=XGRIDS; citation_publication_date=2025; citation_cover_date=2025; citation_year=2025; citation_publisher=https://www.xgrids.com/;">
+<meta name="citation_reference" content="citation_title=Designing data-intensive applications; citation_author=Martin Kleppmann; citation_author=Chris Riccomini; citation_publication_date=2026; citation_cover_date=2026; citation_year=2026; citation_isbn=978-1-0981-1906-5;">
+<meta name="citation_reference" content="citation_title=All-MiniLM-L6-v2; citation_author=Sentence Transformers; citation_publication_date=2021; citation_cover_date=2021; citation_year=2021; citation_publisher=https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2;">
+<meta name="citation_reference" content="citation_title=EoMT-l ADE20K semantic segmentation (512 px); citation_author=Tommie Kerssies; citation_author=others; citation_publication_date=2025; citation_cover_date=2025; citation_year=2025; citation_publisher=https://huggingface.co/tue-mps/ade20k_semantic_eomt_large_512;">
+</head>
+
+<body class="quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
+
+<header id="title-block-header" class="quarto-title-block default toc-left page-columns page-full">
+  <div class="quarto-title-banner page-columns page-full">
+    <div class="quarto-title column-body">
+      <h1 class="title">Finding the glass in a LiDAR scan</h1>
+          </div>
+
+    
+    <div class="quarto-title-meta-container">
+      <div class="quarto-title-meta-column-start">
+            <div class="quarto-title-meta-author">
+          <div class="quarto-title-meta-heading">Author</div>
+          <div class="quarto-title-meta-heading">Affiliation</div>
+          
+                <div class="quarto-title-meta-contents">
+            <p class="author">Mohamed Elhag </p>
+          </div>
+                <div class="quarto-title-meta-contents">
+                    <p class="affiliation">
+                        DSAN 6000, Georgetown University
+                      </p>
+                  </div>
+                    </div>
+        
+        <div class="quarto-title-meta">
+
+                      
+                <div>
+            <div class="quarto-title-meta-heading">Published</div>
+            <div class="quarto-title-meta-contents">
+              <p class="date">December 13, 2026</p>
+            </div>
+          </div>
+          
+                
+              </div>
+      </div>
+      <div class="quarto-title-meta-column-end quarto-other-formats-target">
+      <div class="quarto-alternate-formats"><div class="quarto-title-meta-heading">Other Formats</div><div class="quarto-title-meta-contents"><p><a href="index.pdf"><i class="bi bi-file-pdf"></i>Typst</a></p></div></div></div>
+    </div>
+
+    <div>
+      <div class="abstract">
+        <div class="block-title">Abstract</div>
+        <p>Spatia, a startup I run, turns apartment scans into 3D tours you can walk through. The tours are trained from photos, and they go wrong at glass. A mirror makes the training build a second, fake room behind the wall, and a window fills up with blurry shapes from whatever was outside. The scanner already knows where every surface is, because it carries a LiDAR sensor, and the photos know what each surface is. In this project I joined the two at full scale to find the glass.</p>
+        <p>I used four scans from an XGRIDS Lixel K2 scanner: my own furnished apartment and three empty units (A3, A8 and B7). Together they hold 354.9 million LiDAR points (351.0 million inside the scanned rooms) and 49,404 photos. A Spark job projects every point into the photos that can see it, checks it against each photo’s depth map, and takes a vote over the photo labels from an off-the-shelf segmentation model (EoMT, trained on ADE20K). The join examines 32.3 billion point and photo pairs and keeps 14.9 billion. On my laptop it labels 99.74%, 98.47%, 94.76% and 80.51% of the points in the four scans. The points are very unevenly spread, so I split the crowded 1 m cells into salted groups of at most 200,000 points. On top of the labeled points I built an object table of 2,471 connected components, a gradient-boosted glass classifier in Spark MLlib with MLflow tracking, a text search over the objects with MiniLM embeddings and LanceDB, an Airflow DAG that runs the whole chain for new scans, Athena tables over the outputs in S3, and a DuckDB dashboard.</p>
+        <p>On Amazon EMR the join ran 2.93 times faster on 8 workers than on 2 (300.8 s against 882.6 s for all four scans), and every one of the 24 cluster runs kept exactly the same pairs as the laptop. Eight workers beat my 10-core laptop on every scan and removed all of the laptop’s disk spill. I estimate the AWS cost at about $5.37 from list prices, because my AWS user cannot read the actual bill.</p>
+        <p>The glass results are mixed. I outlined 19 real glass surfaces by hand and tested each scan with a model trained on the other three. The all-features model beats a plain photo vote on A3 (F1 0.235 against 0.148) and on A8 (0.325 against 0.297). On my apartment the photo vote stays best (0.418 against 0.371). A model on geometry and LiDAR alone scores 0.221, 0.176 and 0.333 on the same three scans. B7 has only one outlined window, so its score means little, and its labels have gaps at mid-wall height that I have not explained yet. The pipeline gives identical results on every rerun, but the glass model needs better ground truth and better labels before Spatia can rely on it.</p>
+      </div>
+    </div>
+
+
+    <div class="quarto-other-links-text-target">
+    <div class="quarto-code-links"><div class="quarto-title-meta-heading">Code Links</div><div class="quarto-title-meta-contents"><span><a href="https://github.com/jpowerj/dsan6000-template/" target="_blank"><i class="bi bi-github"></i>GitHub Repo</a></span></div></div></div>  </div>
+</header><div id="quarto-content" class="page-columns page-rows-contents page-layout-article toc-left">
+<div id="quarto-sidebar-toc-left" class="sidebar toc-left">
+  <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">Table of contents</h2>
+   
+  <ul>
+  <li><a href="#introduction" id="toc-introduction" class="nav-link active" data-scroll-target="#introduction"><span class="header-section-number">1</span> Introduction</a></li>
+  <li><a href="#data" id="toc-data" class="nav-link" data-scroll-target="#data"><span class="header-section-number">2</span> Data</a></li>
+  <li><a href="#pipeline" id="toc-pipeline" class="nav-link" data-scroll-target="#pipeline"><span class="header-section-number">3</span> Pipeline</a>
+  <ul class="collapse">
+  <li><a href="#ingest-and-photo-index" id="toc-ingest-and-photo-index" class="nav-link" data-scroll-target="#ingest-and-photo-index"><span class="header-section-number">3.1</span> Ingest and photo index</a></li>
+  <li><a href="#the-label-join" id="toc-the-label-join" class="nav-link" data-scroll-target="#the-label-join"><span class="header-section-number">3.2</span> The label join</a></li>
+  <li><a href="#objects" id="toc-objects" class="nav-link" data-scroll-target="#objects"><span class="header-section-number">3.3</span> Objects</a></li>
+  <li><a href="#glass-model" id="toc-glass-model" class="nav-link" data-scroll-target="#glass-model"><span class="header-section-number">3.4</span> Glass model</a></li>
+  <li><a href="#search" id="toc-search" class="nav-link" data-scroll-target="#search"><span class="header-section-number">3.5</span> Search</a></li>
+  <li><a href="#orchestration" id="toc-orchestration" class="nav-link" data-scroll-target="#orchestration"><span class="header-section-number">3.6</span> Orchestration</a></li>
+  <li><a href="#athena" id="toc-athena" class="nav-link" data-scroll-target="#athena"><span class="header-section-number">3.7</span> Athena</a></li>
+  <li><a href="#dashboard" id="toc-dashboard" class="nav-link" data-scroll-target="#dashboard"><span class="header-section-number">3.8</span> Dashboard</a></li>
+  </ul></li>
+  <li><a href="#scaling-on-emr" id="toc-scaling-on-emr" class="nav-link" data-scroll-target="#scaling-on-emr"><span class="header-section-number">4</span> Scaling on EMR</a></li>
+  <li><a href="#results" id="toc-results" class="nav-link" data-scroll-target="#results"><span class="header-section-number">5</span> Results</a>
+  <ul class="collapse">
+  <li><a href="#label-coverage" id="toc-label-coverage" class="nav-link" data-scroll-target="#label-coverage"><span class="header-section-number">5.1</span> Label coverage</a></li>
+  <li><a href="#glass" id="toc-glass" class="nav-link" data-scroll-target="#glass"><span class="header-section-number">5.2</span> Glass</a></li>
+  <li><a href="#search-1" id="toc-search-1" class="nav-link" data-scroll-target="#search-1"><span class="header-section-number">5.3</span> Search</a></li>
+  </ul></li>
+  <li><a href="#limitations" id="toc-limitations" class="nav-link" data-scroll-target="#limitations"><span class="header-section-number">6</span> Limitations</a></li>
+  <li><a href="#future-work" id="toc-future-work" class="nav-link" data-scroll-target="#future-work"><span class="header-section-number">7</span> Future work</a></li>
+  <li><a href="#how-to-rerun" id="toc-how-to-rerun" class="nav-link" data-scroll-target="#how-to-rerun"><span class="header-section-number">8</span> How to rerun</a></li>
+  <li><a href="#references" id="toc-references" class="nav-link" data-scroll-target="#references"><span class="header-section-number">9</span> References</a></li>
+  </ul>
+</nav>
+</div>
+<div id="quarto-margin-sidebar" class="sidebar margin-sidebar zindex-bottom">
+</div>
+<main class="content quarto-banner-title-block" id="quarto-document-content" tabindex="-1">
+
+
+
+  
+
+
+<section id="introduction" class="level2" data-number="1">
+<h2 data-number="1" class="anchored" data-anchor-id="introduction"><span class="header-section-number">1</span> Introduction</h2>
+<p>Spatia, a startup I run, turns apartment scans into 3D tours you can walk through, with measurements taken from the LiDAR. The tour is a Gaussian splat trained from the scanner’s photos. Splat training assumes that what the photos show is really there. A mirror breaks that: from every angle the photos agree on a room behind the wall, so the training builds one. Through a window the photos show the street or the sky, and the training leaves floating junk in front of the glass.</p>
+<p>The scanner can help. The K2 records a LiDAR point cloud at the same time as the photos, so for every point I know where it is in metres. A segmentation model run on the photos knows what things are: wall, floor, window, mirror. Neither source is enough alone. LiDAR does not know that a flat patch is glass, and a photo label has no position. If I put every photo label onto the LiDAR points, I can ask where the windows and mirrors are in 3D, which is what the splat training needs to know.</p>
+<p>That join is a big-data problem. My four scans have 354.9 million points and 49,404 photos, and checking every point against every photo that might see it means tens of billions of pairs. This paper describes the pipeline I built for it in Spark, how it scales on a cluster, what I built on top of the labeled points, and how well the result finds glass.</p>
+</section>
+<section id="data" class="level2" data-number="2">
+<h2 data-number="2" class="anchored" data-anchor-id="data"><span class="header-section-number">2</span> Data</h2>
+<p>All four scans come from one XGRIDS Lixel K2 handheld scanner <span class="citation" data-cites="xgridsk2">(<a href="#ref-xgridsk2" role="doc-biblioref">XGRIDS 2025</a>)</span>. The first is my own furnished apartment, scanned on September 10, 2026. The other three are empty units in one building (I call them A3, A8 and B7), scanned on October 15, 2026. The scanner writes one folder per scan: a LAS point cloud (<code>map.las</code>), the raw recording, and the trajectory. The three empty units sit in S3 as one such folder each. On disk the raw folders take 6.8 GB (apartment), 5.7 GB (A3), 11 GB (A8) and 9.1 GB (B7). The folder also holds a GNSS log, which I do not use.</p>
+<p>Spatia’s own preprocessing turns each recording into calibrated photos with a pose, a depth map and a mask that hides the person carrying the scanner. Earlier in the fall the same pipeline ran a semantic segmentation model, EoMT <span class="citation" data-cites="kerssies2025eomt eomtcard">(<a href="#ref-kerssies2025eomt" role="doc-biblioref">Kerssies, Cavagnero, et al. 2025</a>; <a href="#ref-eomtcard" role="doc-biblioref"><span class="nocase">Kerssies et al.</span> 2025</a>)</span>, over crops of every photo. EoMT predicts the 150 ADE20K classes <span class="citation" data-cites="zhou2017ade20k">(<a href="#ref-zhou2017ade20k" role="doc-biblioref">Zhou et al. 2017</a>)</span>, which I map to eight: wall, floor, ceiling, window, door, mirror, furniture and other. Points that no photo sees get the label unseen.</p>
+<div id="tbl-data" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-data-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;1: The four scans. The totals are 354,902,972 points in the LAS files, 351,027,343 inside the scan boxes and 49,404 photos. The photo index (next section) keeps only the photos it picks for at least one cell. The scan box covers the area the scanner walked through, grown until extra margin adds under 0.5% more points, from 0.3 m below the floor to 0.35 m above the ceiling.
+</figcaption>
+<div aria-describedby="tbl-data-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Apartment</th>
+<th>A3</th>
+<th>A8</th>
+<th>B7</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>LiDAR points in <code>map.las</code></td>
+<td>81,614,199</td>
+<td>60,323,944</td>
+<td>118,182,113</td>
+<td>94,782,716</td>
+</tr>
+<tr class="even">
+<td>points inside the scan box</td>
+<td>80,721,397</td>
+<td>59,453,316</td>
+<td>116,810,008</td>
+<td>94,042,622</td>
+</tr>
+<tr class="odd">
+<td>photos in the training package</td>
+<td>9,229</td>
+<td>8,834</td>
+<td>16,828</td>
+<td>14,513</td>
+</tr>
+<tr class="even">
+<td>photos the index uses</td>
+<td>7,623</td>
+<td>5,504</td>
+<td>12,451</td>
+<td>12,102</td>
+</tr>
+</tbody>
+</table>
+</div>
+</figure>
+</div>
+<p>For A8 the original top-1 label maps were lost, so I rebuilt them from saved class images and the crop map. I tested the rebuild on A3, where the originals still exist. There the rebuilt maps agreed with the originals on all 3,641,820 cells compared, and 95.3% of the cells could be recovered. The other 4.7% have no label in A8.</p>
+<p>The data is private, because it shows the inside of real homes. It is available to the course staff on request.</p>
+</section>
+<section id="pipeline" class="level2" data-number="3">
+<h2 data-number="3" class="anchored" data-anchor-id="pipeline"><span class="header-section-number">3</span> Pipeline</h2>
+<p><a href="#fig-airflow" class="quarto-xref">Figure&nbsp;2</a> shows the pipeline as an Airflow DAG <span class="citation" data-cites="airflow">(<a href="#ref-airflow" role="doc-biblioref">The Apache Software Foundation 2024</a>)</span>. Each step below is one task, and every step except search runs in Spark <span class="citation" data-cites="zaharia2016spark">(<a href="#ref-zaharia2016spark" role="doc-biblioref">Zaharia et al. 2016</a>)</span>.</p>
+<section id="ingest-and-photo-index" class="level3" data-number="3.1">
+<h3 data-number="3.1" class="anchored" data-anchor-id="ingest-and-photo-index"><span class="header-section-number">3.1</span> Ingest and photo index</h3>
+<p>The first task converts <code>map.las</code> into Parquet with a point id, the coordinates in metres and the LiDAR intensity, and a second task stores the colour. Then I build a photo index. I cut the scan box into 1 m cells and sample up to 400 points per cell. For each photo I test which sampled points it sees. Then, cell by cell, I pick photos greedily until every sampled point has 30 views or the cell has 120 photos. A cell ends up with 76 to 85 photos on average, out of thousands.</p>
+</section>
+<section id="the-label-join" class="level3" data-number="3.2">
+<h3 data-number="3.2" class="anchored" data-anchor-id="the-label-join"><span class="header-section-number">3.2</span> The label join</h3>
+<p>The join is the expensive part. For each cell, a Spark task loads the cell’s photos. Then, for every point and photo, it projects the point into the photo, checks that it lands inside the image and in front of the camera, compares its distance with the photo’s depth map, skips masked pixels, and reads the label at that pixel. The point keeps the label with the most votes, the number of photos that saw it and the share that agreed. The projection loop is a numba kernel inside <code>applyInPandas</code>.</p>
+<p>Grouping by cell runs into skew. The points are very unevenly spread, because the scanner collects many more points on surfaces close to it. In A8 the fullest 1 m cell holds 1,560,938 points. One task per cell would leave a few huge tasks running long after the rest had finished. So I salt the key: a cell with more than 200,000 points is split by a hash of the point id into as many groups as it needs, and every group gets the same photo list. In A8, 169 of 797 cells were split, and the job ran 1,180 groups. The other scans had 115 to 148 split cells. This is the usual fix for a hot key <span class="citation" data-cites="kleppmann_designing_2026">(<a href="#ref-kleppmann_designing_2026" role="doc-biblioref">Kleppmann and Riccomini 2026</a>)</span>.</p>
+<div id="tbl-join" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-join-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;2: The label join on my laptop (Spark 3.5.5, 10 cores). Over the four scans the join examines 32,319,957,603 pairs and keeps 14,946,495,025. A pair is kept when the point falls inside the photo, passes the depth test and is not masked.
+</figcaption>
+<div aria-describedby="tbl-join-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Apartment</th>
+<th>A3</th>
+<th>A8</th>
+<th>B7</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>points with a label</td>
+<td>99.74%</td>
+<td>98.47%</td>
+<td>94.76%</td>
+<td>80.51%</td>
+</tr>
+<tr class="even">
+<td>median photos per point</td>
+<td>42</td>
+<td>41</td>
+<td>43</td>
+<td>46</td>
+</tr>
+<tr class="odd">
+<td>mean agreement between photos</td>
+<td>0.900</td>
+<td>0.833</td>
+<td>0.790</td>
+<td>0.711</td>
+</tr>
+<tr class="even">
+<td>point and photo pairs examined</td>
+<td>6,540,554,505</td>
+<td>5,224,157,251</td>
+<td>10,821,924,422</td>
+<td>9,733,321,425</td>
+</tr>
+<tr class="odd">
+<td>pairs kept</td>
+<td>3,687,151,750</td>
+<td>2,521,741,029</td>
+<td>5,081,425,799</td>
+<td>3,656,176,447</td>
+</tr>
+<tr class="even">
+<td>join and write, laptop</td>
+<td>147.2 s</td>
+<td>97.4 s</td>
+<td>208.4 s</td>
+<td>183.2 s</td>
+</tr>
+<tr class="odd">
+<td>spill, memory / disk</td>
+<td>5.44 / 1.38 GB</td>
+<td>0 / 0</td>
+<td>9.36 / 4.14 GB</td>
+<td>9.66 / 3.34 GB</td>
+</tr>
+</tbody>
+</table>
+</div>
+</figure>
+</div>
+<p><a href="#fig-topviews" class="quarto-xref">Figure&nbsp;1</a> shows the result from above, with the ceiling removed. Each 2 cm cell takes its most common label.</p>
+<div id="fig-topviews" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-topviews-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/topviews.png" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="Figure&nbsp;1: The four scans seen from above, coloured by the most common EoMT label in each 2 cm cell, ceiling removed. Black lines are the glass I outlined by hand. Apartment top left, A3 top right, A8 bottom left, B7 bottom right."><img src="figures/topviews.png" class="img-fluid figure-img" style="width:100.0%"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-topviews-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: The four scans seen from above, coloured by the most common EoMT label in each 2 cm cell, ceiling removed. Black lines are the glass I outlined by hand. Apartment top left, A3 top right, A8 bottom left, B7 bottom right.
+</figcaption>
+</figure>
+</div>
+</section>
+<section id="objects" class="level3" data-number="3.3">
+<h3 data-number="3.3" class="anchored" data-anchor-id="objects"><span class="header-section-number">3.3</span> Objects</h3>
+<p>The next task turns labeled points into objects. It puts the points into 5 cm voxels and finds the 26-connected components for each scan and label, again inside <code>applyInPandas</code>. For each object it stores the bounding box, the size in metres, and for flat classes a least-squares plane with its fit error. Components under 10 voxels are dropped. The four scans give 2,471 objects (apartment 323, A3 222, A8 830, B7 1,096) in 41.8 s. By class there are 591 other, 533 door, 361 wall, 300 furniture, 299 window, 166 ceiling, 117 mirror and 104 floor objects. The planes are tight. The median wall fit error is 1.0 cm in A3 and 1.4 cm in A8. Connected walls merge into a few big objects, and mirror objects include the fake room the LiDAR sees through the mirror.</p>
+</section>
+<section id="glass-model" class="level3" data-number="3.4">
+<h3 data-number="3.4" class="anchored" data-anchor-id="glass-model"><span class="header-section-number">3.4</span> Glass model</h3>
+<p>To score anything I needed ground truth, so I outlined every real glass surface I could confirm as a rectangle in 3D: 7 in my apartment, 4 in A3, 7 in A8 and 1 in B7, 19 in all. I checked each outline against one photo with no person in it. A 5 cm voxel counts as glass if it lies inside a rectangle and within 6 cm of its plane. Where I was unsure of an outline I marked an ignore zone and left those voxels out.</p>
+<p>For each voxel I compute LiDAR intensity, colour, local shape from a 15 cm PCA (planarity, linearity, scattering and the normal), height, distance to the camera, how full the space is in front of and behind the surface, the photo vote shares, and the share of window labels among neighbouring voxels. The model is MLlib’s gradient-boosted tree classifier <span class="citation" data-cites="meng2016mllib friedman2001gbm">(<a href="#ref-meng2016mllib" role="doc-biblioref">Meng et al. 2016</a>; <a href="#ref-friedman2001gbm" role="doc-biblioref">Friedman 2001</a>)</span> with 60 trees of depth 5, a step of 0.1 and 0.8 subsampling, with the glass class weighted up. I train two versions, one on geometry and LiDAR only and one on all features. Each scan is tested by a model trained on the other three. The decision threshold comes from a second leave-one-out inside the training scans, so the test scan never picks its own threshold. The baseline is the photo vote alone: a voxel is glass when more than half its labels are window or mirror. Every fit is logged to MLflow <span class="citation" data-cites="mlflow">(<a href="#ref-mlflow" role="doc-biblioref">MLflow Project 2025</a>)</span>.</p>
+</section>
+<section id="search" class="level3" data-number="3.5">
+<h3 data-number="3.5" class="anchored" data-anchor-id="search"><span class="header-section-number">3.5</span> Search</h3>
+<p>To make the objects easy to find, I wrote one sentence per object from its class, size, orientation, height and scan, embedded the sentences with all-MiniLM-L6-v2 <span class="citation" data-cites="wang2020minilm reimers2019sbert minilmcard">(<a href="#ref-wang2020minilm" role="doc-biblioref">Wang et al. 2020</a>; <a href="#ref-reimers2019sbert" role="doc-biblioref">Reimers and Gurevych 2019</a>; <a href="#ref-minilmcard" role="doc-biblioref">Sentence Transformers 2021</a>)</span>, and stored them in a LanceDB table <span class="citation" data-cites="lancedb">(<a href="#ref-lancedb" role="doc-biblioref">LanceDB 2025</a>)</span>. Embedding all 2,471 objects on the CPU took 2.1 s. A query such as “full-length mirror” is embedded the same way and matched by cosine similarity.</p>
+</section>
+<section id="orchestration" class="level3" data-number="3.6">
+<h3 data-number="3.6" class="anchored" data-anchor-id="orchestration"><span class="header-section-number">3.6</span> Orchestration</h3>
+<p>The Airflow DAG starts with a <code>discover</code> task that lists scan folders with a point cloud and labels. A mapped task group then runs ingest, colour, index, join, summary and glass features for each scan. Three tasks after it rebuild the objects, the glass model and the search index across all scans. A parameter <code>only_new</code> limits the per-scan group to scans that have no results yet, and turning it off gives a backfill. The DAG runs one task at a time, because every Spark step already uses all 10 cores.</p>
+<div id="fig-airflow" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-airflow-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/airflow_graph.png" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Figure&nbsp;2: The Airflow graph of the successful backfill run. The per-scan group is mapped over the three scans that were ready."><img src="figures/airflow_graph.png" class="img-fluid figure-img" style="width:100.0%"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-airflow-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: The Airflow graph of the successful backfill run. The per-scan group is mapped over the three scans that were ready.
+</figcaption>
+</figure>
+</div>
+<p>The backfill over the first three scans ran all 22 task instances successfully. It took 35.3 minutes from the end of <code>discover</code> to the end of the search index, and it reproduced my hand runs exactly: the same labeled points and kept pairs in all three scans, the same 1,375 objects and the same nine glass F1 scores. When I later added B7, a run with <code>only_new</code> found only B7, ran its 10 tasks and finished in 1,898.7 s.</p>
+</section>
+<section id="athena" class="level3" data-number="3.7">
+<h3 data-number="3.7" class="anchored" data-anchor-id="athena"><span class="header-section-number">3.7</span> Athena</h3>
+<p>For a first look at the outputs in S3, I registered two external Athena tables: the labeled points from the 8-worker EMR runs, partitioned by scan, and the object table. Four queries cost one cent in total.</p>
+<div id="tbl-athena" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-athena-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;3: Athena queries over the pipeline outputs. Run time is Athena’s total time. The last query is billed as 10 MB.
+</figcaption>
+<div aria-describedby="tbl-athena-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>query</th>
+<th>run time</th>
+<th>data scanned</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>points and labeled share per scan</td>
+<td>2.15 s</td>
+<td>343.7 MB</td>
+</tr>
+<tr class="even">
+<td>class shares per scan</td>
+<td>1.65 s</td>
+<td>73.8 MB</td>
+</tr>
+<tr class="odd">
+<td>labeled share by 0.5 m height band</td>
+<td>2.13 s</td>
+<td>1,050.6 MB</td>
+</tr>
+<tr class="even">
+<td>window and mirror objects per scan</td>
+<td>0.64 s</td>
+<td>0.04 MB</td>
+</tr>
+</tbody>
+</table>
+</div>
+</figure>
+</div>
+<p>The first query returns exactly the laptop’s labeled shares, which confirms that the cluster output matches the laptop output. The class shares show how much of each scan is wall and ceiling (wall 36.6% to 48.4%, ceiling 21.5% to 37.5%) and how little is glass (window 1.4% to 5.4%, mirror 0.33% to 0.89%). The height query turned out to be the most useful one, and I come back to it in the results.</p>
+</section>
+<section id="dashboard" class="level3" data-number="3.8">
+<h3 data-number="3.8" class="anchored" data-anchor-id="dashboard"><span class="header-section-number">3.8</span> Dashboard</h3>
+<p>Last, I built a small dashboard with DuckDB <span class="citation" data-cites="raasveldt2019duckdb">(<a href="#ref-raasveldt2019duckdb" role="doc-biblioref">Raasveldt and Mühleisen 2019</a>)</span> over the object Parquet and the result files. It is one self-contained HTML page with objects by class and scan, the sizes of windows, mirrors and doors, the 19 outlined glass surfaces with the model results, and the search examples. The page lists the SQL behind each chart.</p>
+</section>
+</section>
+<section id="scaling-on-emr" class="level2" data-number="4">
+<h2 data-number="4" class="anchored" data-anchor-id="scaling-on-emr"><span class="header-section-number">4</span> Scaling on EMR</h2>
+<p>To see how the join scales, I ran it on Amazon EMR 7.14 (Spark 3.5.8) with m5.2xlarge workers, each with 8 vCPU and 32 GiB. Every node got the same Python packages as my laptop and a local copy of each scan’s depth maps, masks, labels and index. The points came from Parquet in S3 and the labeled points went back there. I resized the cluster from 2 to 4 to 8 workers and ran every scan twice at each size. The times cover the join and the write and leave out cluster start-up, the same as on the laptop.</p>
+<div id="tbl-emr" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-emr-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;4: Join time on EMR. Perfect scaling from 2 to 8 workers would give a speedup of 4.
+</figcaption>
+<div aria-describedby="tbl-emr-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>join and write, mean of 2 runs</th>
+<th>2 workers</th>
+<th>4 workers</th>
+<th>8 workers</th>
+<th>speedup 2 to 8</th>
+<th>laptop</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Apartment</td>
+<td>195.5 s</td>
+<td>111.3 s</td>
+<td>68.5 s</td>
+<td>2.85</td>
+<td>147.2 s</td>
+</tr>
+<tr class="even">
+<td>A3</td>
+<td>144.6 s</td>
+<td>85.4 s</td>
+<td>55.7 s</td>
+<td>2.59</td>
+<td>97.4 s</td>
+</tr>
+<tr class="odd">
+<td>A8</td>
+<td>287.4 s</td>
+<td>152.8 s</td>
+<td>94.3 s</td>
+<td>3.05</td>
+<td>208.4 s</td>
+</tr>
+<tr class="even">
+<td>B7</td>
+<td>255.1 s</td>
+<td>132.2 s</td>
+<td>82.3 s</td>
+<td>3.10</td>
+<td>183.2 s</td>
+</tr>
+<tr class="odd">
+<td>all four</td>
+<td>882.6 s</td>
+<td>481.8 s</td>
+<td>300.8 s</td>
+<td>2.93</td>
+<td>636.2 s</td>
+</tr>
+</tbody>
+</table>
+</div>
+</figure>
+</div>
+<div id="fig-emr" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-emr-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/emr_scaling.png" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Figure&nbsp;3: Join time against the number of EMR workers for each scan, on log scales. Dotted lines show perfect scaling from 2 workers, and dashed lines show my laptop."><img src="figures/emr_scaling.png" class="img-fluid figure-img" style="width:85.0%"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-emr-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;3: Join time against the number of EMR workers for each scan, on log scales. Dotted lines show perfect scaling from 2 workers, and dashed lines show my laptop.
+</figcaption>
+</figure>
+</div>
+<p>Every one of the 24 runs kept exactly the same number of pairs as the laptop, and the two runs at each setting differed by at most 5.0%. Doubling the workers cut the time by 1.7 to 1.9 times. The bigger scans scaled best. A3, the smallest, scaled worst, because fixed work such as planning and writing the output is a larger share of its time. Two workers were slower than my laptop, and four were faster on every scan.</p>
+<p>The Spark UI explains the gap with the laptop (<a href="#fig-sparkui" class="quarto-xref">Figure&nbsp;4</a>). I loaded the event logs of the A8 join from both machines into a Spark history server. On the laptop the 400-task join stage took 2.9 minutes, and the two stages before it spilled 9.37 GB in memory and 4.15 GB to disk. On 8 workers the same stage took 1.1 minutes on 64 cores, and nothing spilled. The cluster used 3,767 s of task time in that stage against 1,739 s on the laptop, about 2.2 times as much, so each cluster core does less work per second than a laptop core, which is why 2 workers (16 vCPUs) lose to my 10 laptop cores.</p>
+<div id="fig-sparkui" class="quarto-layout-panel">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-sparkui-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<div class="quarto-layout-row">
+<div class="quarto-layout-cell" style="flex-basis: 100.0%;justify-content: flex-start;">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="figures/a8_local_stages.png" class="lightbox" data-gallery="quarto-lightbox-gallery-4" title="Laptop, 10 cores"><img src="figures/a8_local_stages.png" class="img-fluid figure-img"></a></p>
+<figcaption>Laptop, 10 cores</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<div class="quarto-layout-row">
+<div class="quarto-layout-cell" style="flex-basis: 100.0%;justify-content: flex-start;">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><a href="figures/a8_emr8_stages.png" class="lightbox" data-gallery="quarto-lightbox-gallery-5" title="EMR, 8 workers"><img src="figures/a8_emr8_stages.png" class="img-fluid figure-img"></a></p>
+<figcaption>EMR, 8 workers</figcaption>
+</figure>
+</div>
+</div>
+</div>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-sparkui-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;4: Spark UI stage tables for the A8 join. Stage 5 is the grouped join. Both machines shuffle about 2 GiB into it, and the cluster finishes it in 1.1 minutes against 2.9.
+</figcaption>
+</figure>
+</div>
+<p>My first cluster used spot workers. AWS reclaimed both of them after one round on 2 workers, so I ran everything again on on-demand workers, and the tables above come from that second cluster. Its 2-worker times were within 1.0% to 5.8% of the spot cluster’s. My estimate for the whole project is about $5.37 at list prices, since my AWS user cannot read the bill: $3.84 for the on-demand cluster, $0.41 for the spot cluster, $1.11 for downloading B7’s photos from S3 and $0.01 for Athena. I worked with a stop at $12.</p>
+</section>
+<section id="results" class="level2" data-number="5">
+<h2 data-number="5" class="anchored" data-anchor-id="results"><span class="header-section-number">5</span> Results</h2>
+<section id="label-coverage" class="level3" data-number="5.1">
+<h3 data-number="5.1" class="anchored" data-anchor-id="label-coverage"><span class="header-section-number">5.1</span> Label coverage</h3>
+<p>Three of the four scans are well covered. In those, 94.76% to 99.74% of points have a label, and the photos agree on the label 79% to 90% of the time. B7 is clearly worse, with 80.51% labeled and 0.711 agreement. The Athena height query shows where its labels are missing (<a href="#fig-height" class="quarto-xref">Figure&nbsp;5</a>). B7’s floor and ceiling bands are over 99% labeled, but in the two bands at mid-wall height only 70.5% and 66.8% of points have a label, against 92.1% and 91.2% in A8. Only 37.6% of B7’s examined pairs pass the tests, and of the pairs inside a photo’s frame only 45.2% pass the depth test. That points to a problem with poses or depth more than missing photos. B7’s preprocessing failed at its final pose solve, and the photos I used come from before that step, so their poses may not be the final ones. I have not confirmed that this is the cause.</p>
+<div id="fig-height" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-height-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/coverage_by_height.png" class="lightbox" data-gallery="quarto-lightbox-gallery-6" title="Figure&nbsp;5: Share of points with a label in each 0.5 m height band, from Athena. B7 loses its labels at mid-wall height."><img src="figures/coverage_by_height.png" class="img-fluid figure-img" style="width:85.0%"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-height-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;5: Share of points with a label in each 0.5 m height band, from Athena. B7 loses its labels at mid-wall height.
+</figcaption>
+</figure>
+</div>
+</section>
+<section id="glass" class="level3" data-number="5.2">
+<h3 data-number="5.2" class="anchored" data-anchor-id="glass"><span class="header-section-number">5.2</span> Glass</h3>
+<div id="tbl-glass" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-glass-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;5: F1 on glass voxels for each held-out scan, at the threshold picked inside the training scans.
+</figcaption>
+<div aria-describedby="tbl-glass-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>held-out scan (glass / all voxels)</th>
+<th>photo vote</th>
+<th>GBT, geometry and LiDAR</th>
+<th>GBT, all features</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Apartment (9,190 / 363,887)</td>
+<td><strong>0.418</strong></td>
+<td>0.221</td>
+<td>0.371</td>
+</tr>
+<tr class="even">
+<td>A3 (3,822 / 298,577)</td>
+<td>0.148</td>
+<td>0.176</td>
+<td><strong>0.235</strong></td>
+</tr>
+<tr class="odd">
+<td>A8 (12,026 / 877,349)</td>
+<td>0.297</td>
+<td><strong>0.333</strong></td>
+<td>0.325</td>
+</tr>
+<tr class="even">
+<td>B7 (425 / 1,008,271)</td>
+<td>0.012</td>
+<td>0.003</td>
+<td>0.018</td>
+</tr>
+</tbody>
+</table>
+</div>
+</figure>
+</div>
+<div id="fig-glass" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-glass-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="figures/glass_f1.png" class="lightbox" data-gallery="quarto-lightbox-gallery-7" title="Figure&nbsp;6: The F1 scores from Table&nbsp;5 as a chart."><img src="figures/glass_f1.png" class="img-fluid figure-img" style="width:85.0%"></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-glass-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;6: The F1 scores from <a href="#tbl-glass" class="quarto-xref">Table&nbsp;5</a> as a chart.
+</figcaption>
+</figure>
+</div>
+<p>No method is good yet. The best F1 on any scan is 0.418, and precision is low everywhere. The photo vote on my apartment finds 80.6% of the glass voxels at a precision of 0.282.</p>
+<p>I compare the photo vote with the all-features model, which uses both the photo labels and the geometry. That model helps where the photo labels fail. In A3, EoMT calls the glass balcony door a door, so the vote misses it, while the geometry still sees a flat surface with empty space behind it. There the all-features model reaches 0.235 against the vote’s 0.148. In A8 it reaches 0.325 against 0.297. In my apartment the vote is still best, 0.418 against 0.371. The model on geometry and LiDAR alone is weaker on my apartment (0.221) and A3 (0.176) and slightly better on A8 (0.333). The most important feature in every fold is the share of window labels among neighbouring voxels, at 0.38 to 0.53 of the total importance, so the model leans on the photo labels more than on the shape.</p>
+<p>Adding B7 to the training set helped the other folds. With three scans, the all-features model scored 0.312 on my apartment and 0.175 on A8. With four it scores 0.371 and 0.325. The B7 fold itself does not mean much. Its ground truth is one window, so every other real window the methods find in B7 counts as a false positive. The photo vote has 114 true positives against 19,094 false positives there.</p>
+</section>
+<section id="search-1" class="level3" data-number="5.3">
+<h3 data-number="5.3" class="anchored" data-anchor-id="search-1"><span class="header-section-number">5.3</span> Search</h3>
+<p>Search finds the right class every time. All five example queries return objects of the class they ask for. It ignores size, though. Once B7 was added, “full-length mirror” returned five small mirror fragments from B7, 0.2 to 0.4 m wide. The embedding treats the numbers in the object sentences as words, so it cannot tell a 0.3 m mirror from a 2 m one. Filtering to objects with at least 1,000 points before ranking leaves 485 objects. That fixes “large window”, which then returns the whole 1.7 by 1.7 m window in my apartment (1,842,594 points), but the mirror and door queries stay wrong. A plain SQL filter on the object sizes answers these questions better than the embeddings do.</p>
+</section>
+</section>
+<section id="limitations" class="level2" data-number="6">
+<h2 data-number="6" class="anchored" data-anchor-id="limitations"><span class="header-section-number">6</span> Limitations</h2>
+<p>The labels come from EoMT alone, and EoMT calls a glass door a door. A8’s labels were rebuilt from saved class images, and 4.7% of its label cells could not be recovered. B7 is weaker than the other scans for a reason I have not established, though its failed pose solve is my main suspect.</p>
+<p>The ground truth is thin. I outlined all of it myself and checked each surface on a single photo, with ignore zones where I was unsure, so a second annotator would make the scores more trustworthy. B7 has one outlined window, which leaves its F1 saying almost nothing about the model.</p>
+<p>Search ignores object size. The EMR times leave out cluster start-up, and the scaling runs used on-demand workers after the spot workers were reclaimed.</p>
+</section>
+<section id="future-work" class="level2" data-number="7">
+<h2 data-number="7" class="anchored" data-anchor-id="future-work"><span class="header-section-number">7</span> Future work</h2>
+<p>The next step is better labels. SAM 3 <span class="citation" data-cites="carion2025sam3">(<a href="#ref-carion2025sam3" role="doc-biblioref"><span class="nocase">Carion et al.</span> 2025</a>)</span> segments from text prompts such as “mirror” and “window”, and a vote that combines EoMT and SAM 3 labels on each point should catch glass that EoMT misses. A better glass model would add features that look at the virtual room behind a mirror and at the depth jump at a window frame, and it would train on more outlined scans. The goal is to feed the glass voxels back into Spatia’s splat training, so that it stops building rooms behind mirrors.</p>
+</section>
+<section id="how-to-rerun" class="level2" data-number="8">
+<h2 data-number="8" class="anchored" data-anchor-id="how-to-rerun"><span class="header-section-number">8</span> How to rerun</h2>
+<p>The code is in the <code>code/</code> folder of this repository. The data is private and not included. With the scans in place, one command runs the whole pipeline as a backfill, and a second runs only the scans that have no results yet:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="bu">source</span> airflow/env.sh</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="ex">venv-airflow/bin/airflow</span> dags test k2_pipeline</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="ex">venv-airflow/bin/airflow</span> dags test k2_pipeline <span class="at">-c</span> <span class="st">'{"only_new": true}'</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The Spark environment is a conda-forge environment with Python 3.11, OpenJDK 17 and PySpark 3.5.5. The EMR runs use the scripts in <code>code/emr/</code>, the Athena tables and queries are in <code>code/athena/</code>, and <code>code/dashboard/build_dashboard.py</code> rebuilds the dashboard.</p>
+</section>
+<section id="references" class="level2" data-number="9">
+<h2 data-number="9" class="anchored" data-anchor-id="references"><span class="header-section-number">9</span> References</h2>
+<div id="refs" class="references csl-bib-body hanging-indent" data-entry-spacing="0" role="list">
+<div id="ref-carion2025sam3" class="csl-entry" role="listitem">
+<span class="nocase">Carion, Nicolas, Laura Gustafson, Yuan-Ting Hu, Shoubhik Debnath, Ronghang Hu, Didac Suris, Chaitanya Ryali, et al.</span> 2025. <span>“SAM 3: Segment Anything with Concepts.”</span> <em>arXiv Preprint arXiv:2511.16719</em>.
+</div>
+<div id="ref-friedman2001gbm" class="csl-entry" role="listitem">
+Friedman, Jerome H. 2001. <span>“<a href="https://doi.org/10.1214/aos/1013203451">Greedy Function Approximation: A Gradient Boosting Machine</a>.”</span> <em>The Annals of Statistics</em> 29 (5): 1189–1232.
+</div>
+<div id="ref-eomtcard" class="csl-entry" role="listitem">
+<span class="nocase">Kerssies, Tommie et al.</span> 2025. <span>“EoMT-l ADE20K Semantic Segmentation (512 Px).”</span> <a href="https://huggingface.co/tue-mps/ade20k_semantic_eomt_large_512" class="uri">https://huggingface.co/tue-mps/ade20k_semantic_eomt_large_512</a>.
+</div>
+<div id="ref-kerssies2025eomt" class="csl-entry" role="listitem">
+Kerssies, Tommie, Niccolò Cavagnero, Alexander Hermans, Narges Norouzi, Giuseppe Averta, Bastian Leibe, Gijs Dubbelman, and Daan de Geus. 2025. <span>“<a href="https://arxiv.org/abs/2503.19108">Your ViT Is Secretly an Image Segmentation Model</a>.”</span> In <em>Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</em>.
+</div>
+<div id="ref-kleppmann_designing_2026" class="csl-entry" role="listitem">
+Kleppmann, Martin, and Chris Riccomini. 2026. <em>Designing Data-Intensive Applications</em>. 2nd ed. O’Reilly.
+</div>
+<div id="ref-lancedb" class="csl-entry" role="listitem">
+LanceDB. 2025. <span>“LanceDB: Developer-Friendly, Serverless Vector Database.”</span> <a href="https://github.com/lancedb/lancedb" class="uri">https://github.com/lancedb/lancedb</a>.
+</div>
+<div id="ref-meng2016mllib" class="csl-entry" role="listitem">
+Meng, Xiangrui, Joseph Bradley, Burak Yavuz, Evan Sparks, Shivaram Venkataraman, Davies Liu, Jeremy Freeman, et al. 2016. <span>“MLlib: Machine Learning in Apache Spark.”</span> <em>Journal of Machine Learning Research</em> 17 (34): 1–7.
+</div>
+<div id="ref-mlflow" class="csl-entry" role="listitem">
+MLflow Project. 2025. <span>“MLflow: An Open Source Platform for the Machine Learning Lifecycle.”</span> <a href="https://mlflow.org/" class="uri">https://mlflow.org/</a>.
+</div>
+<div id="ref-raasveldt2019duckdb" class="csl-entry" role="listitem">
+Raasveldt, Mark, and Hannes Mühleisen. 2019. <span>“<a href="https://doi.org/10.1145/3299869.3320212">DuckDB: An Embeddable Analytical Database</a>.”</span> In <em>Proceedings of the 2019 International Conference on Management of Data (SIGMOD)</em>, 1981–84.
+</div>
+<div id="ref-reimers2019sbert" class="csl-entry" role="listitem">
+Reimers, Nils, and Iryna Gurevych. 2019. <span>“<a href="https://doi.org/10.18653/v1/D19-1410">Sentence-BERT: Sentence Embeddings Using Siamese BERT-Networks</a>.”</span> In <em>Proceedings of the 2019 Conference on Empirical Methods in Natural Language Processing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP)</em>, 3982–92.
+</div>
+<div id="ref-minilmcard" class="csl-entry" role="listitem">
+Sentence Transformers. 2021. <span>“All-MiniLM-L6-V2.”</span> <a href="https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2" class="uri">https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2</a>.
+</div>
+<div id="ref-airflow" class="csl-entry" role="listitem">
+The Apache Software Foundation. 2024. <span>“Apache Airflow.”</span> <a href="https://airflow.apache.org/" class="uri">https://airflow.apache.org/</a>.
+</div>
+<div id="ref-wang2020minilm" class="csl-entry" role="listitem">
+Wang, Wenhui, Furu Wei, Li Dong, Hangbo Bao, Nan Yang, and Ming Zhou. 2020. <span>“<a href="https://arxiv.org/abs/2002.10957">MiniLM: Deep Self-Attention Distillation for Task-Agnostic Compression of Pre-Trained Transformers</a>.”</span> In <em>Advances in Neural Information Processing Systems</em>, 33:5776–88.
+</div>
+<div id="ref-xgridsk2" class="csl-entry" role="listitem">
+XGRIDS. 2025. <span>“Lixel K2 Handheld 3D Scanner.”</span> <a href="https://www.xgrids.com/" class="uri">https://www.xgrids.com/</a>.
+</div>
+<div id="ref-zaharia2016spark" class="csl-entry" role="listitem">
+Zaharia, Matei, Reynold S. Xin, Patrick Wendell, Tathagata Das, Michael Armbrust, Ankur Dave, Xiangrui Meng, et al. 2016. <span>“<a href="https://doi.org/10.1145/2934664">Apache Spark: A Unified Engine for Big Data Processing</a>.”</span> <em>Communications of the ACM</em> 59 (11): 56–65.
+</div>
+<div id="ref-zhou2017ade20k" class="csl-entry" role="listitem">
+Zhou, Bolei, Hang Zhao, Xavier Puig, Sanja Fidler, Adela Barriuso, and Antonio Torralba. 2017. <span>“<a href="https://doi.org/10.1109/CVPR.2017.544">Scene Parsing Through ADE20K Dataset</a>.”</span> In <em>Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition (CVPR)</em>, 633–41.
+</div>
+</div>
+</section>
+
+</main>
+<!-- /main column -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"Scrollable code","output":"Scrollable output"};
+  </script>
+</div> <!-- /content -->
+<script>var lightboxQuarto = GLightbox({"closeEffect":"zoom","descPosition":"bottom","loop":false,"openEffect":"zoom","selector":".lightbox"});
+(function() {
+  let previousOnload = window.onload;
+  window.onload = () => {
+    if (previousOnload) {
+      previousOnload();
+    }
+    lightboxQuarto.on('slide_before_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      const href = trigger.getAttribute('href');
+      if (href !== null) {
+        const imgEl = window.document.querySelector(`a[href="${href}"] img`);
+        if (imgEl !== null) {
+          const srcAttr = imgEl.getAttribute("src");
+          if (srcAttr && srcAttr.startsWith("data:")) {
+            slideConfig.href = srcAttr;
+          }
+        }
+      } 
+    });
+  
+    lightboxQuarto.on('slide_after_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      if (window.Quarto?.typesetMath) {
+        window.Quarto.typesetMath(slideNode);
+      }
+    });
+  
+  };
+  
+})();
+          </script>
+
+
+
+
+</body></html>
