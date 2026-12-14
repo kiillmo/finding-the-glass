@@ -5,7 +5,9 @@ project:
 manuscript:
   article: index.qmd
   code-links:
-    - repo
+    - text: GitHub repository
+      icon: github
+      href: https://github.com/kiillmo/finding-the-glass
 
 format:
   html:
