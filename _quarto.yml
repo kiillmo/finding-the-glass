@@ -13,8 +13,9 @@ format:
   html:
     toc: true
     format-links:
-      - text: PDF
-        href: index.pdf
+      - html
+      - format: typst
+        text: PDF
         icon: file-pdf
     number-sections: true
     css: "./style.css"
