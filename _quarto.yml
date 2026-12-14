@@ -12,6 +12,10 @@ manuscript:
 format:
   html:
     toc: true
+    format-links:
+      - text: PDF
+        href: index.pdf
+        icon: file-pdf
     number-sections: true
     css: "./style.css"
   typst:
